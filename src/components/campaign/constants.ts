@@ -39,6 +39,7 @@ import {
   FHV,
   OZ,
   AGES_UNWOUND,
+  CIRCUS_EX_MORTIS,
 } from '@actions/types';
 import { ChaosBag } from '@app_constants';
 import Card from '@data/types/Card';
@@ -55,6 +56,7 @@ const authors = {
   [HEART_OF_DARKNESS]: 'Vinn Quest',
   [RTTIC]: 'DerBK',
   [AGES_UNWOUND]: 'Olivia Juliet',
+  [CIRCUS_EX_MORTIS]: 'The Beard',
 }
 
 export function campaignDescription(packCode: CampaignCycleCode): string | undefined {
@@ -76,6 +78,7 @@ export function campaignDescription(packCode: CampaignCycleCode): string | undef
     case HEART_OF_DARKNESS:
     case AGES_UNWOUND:
     case RTTIC:
+    case CIRCUS_EX_MORTIS:
       const author = authors[packCode];
       return t`Fan-made campaign by ${author}`;
     default:
@@ -140,6 +143,7 @@ export function campaignName(cycleCode: CampaignCycleCode): string | null {
     case OZ: return t`The Colour Out of Oz`;
     case AGES_UNWOUND: return t`Ages Unwound`;
     case TDC: return t`The Drowned City`;
+    case CIRCUS_EX_MORTIS: return t`Circus Ex Mortis`;
     default: {
       /* eslint-disable @typescript-eslint/no-unused-vars */
       const _exhaustiveCheck: never = cycleCode;
@@ -483,6 +487,22 @@ export function campaignScenarios(cycleCode: CampaignCycleCode): Scenario[] {
         { name: t`Lucid Nightmare`, code: 'Lucid Nightmare', pack_code: 'zaw' },
         { name: t`Epilogue`, code: 'aw_epilogue', pack_code: 'zaw', interlude: true },
       ];
+    case CIRCUS_EX_MORTIS:
+      return [
+        { name: t`Prologue`, code: 'zcx_prologue', pack_code: 'zcxc', interlude: true },
+        { name: t`One Night Only`, code: 'zcx_one_night_only', pack_code: 'zcxc' },
+        { name: t`The Primrose Path`, code: 'zcx_primrose_path', pack_code: 'zcxc' },
+        { name: t`The Future and the Past`, code: 'zcx_future_and_past', pack_code: 'zcxc', interlude: true },
+        { name: t`Harm's Way`, code: 'zcx_harms_way', pack_code: 'zcxc' },
+        { name: t`All Points West`, code: 'zcx_all_points_west', pack_code: 'zcxc' },
+        { name: t`Written in Stone`, code: 'zcx_written_in_stone', pack_code: 'zcxc', interlude: true },
+        { name: t`Piper at the Gates of Dawn`, code: 'zcx_piper_at_the_gates_of_dawn', pack_code: 'zcxc' },
+        { name: t`Bacchanalia`, code: 'zcx_bacchanalia', pack_code: 'zcxc' },
+        { name: t`Good Omens`, code: 'zcx_good_omens', pack_code: 'zcxc', interlude: true },
+        { name: t`Red Sunrise`, code: 'zcx_red_sunrise', pack_code: 'zcxc' },
+        { name: t`Thousand to One`, code: 'zcx_thousand_to_one', pack_code: 'zcxc' },
+        { name: t`Epilogue`, code: 'zcx_epilogue', pack_code: 'zcxc', interlude: true },
+      ]
     case TDC:
       return [];
 
@@ -540,6 +560,7 @@ export function campaignNames() {
     zcp: t`Call of the Plaguebearer`,
     zhod: t`Heart of Darkness`,
     rttic: 'The (Unofficial) Return to The Innsmouth Conspiracy',
+    zcx: t`Circus Ex Mortis`,
   };
 }
 
@@ -588,6 +609,7 @@ export function campaignColor(cycle: CampaignCycleCode | typeof RTTCU | typeof E
       return colors.campaign.eoe;
     case GOB:
     case FHV:
+    case CIRCUS_EX_MORTIS:
       return colors.campaign.gob;
   }
 }
@@ -814,6 +836,14 @@ export function getCampaignLog(
         ],
         counts: [t`Strange Assistance`],
       };
+    case CIRCUS_EX_MORTIS:
+      return {
+        sections: [
+          t`Campaign Notes`,
+          t`Destinies`,
+          t`Vices`,
+        ],
+      }
     default: {
       /* eslint-disable @typescript-eslint/no-unused-vars */
       const _exhaustiveCheck: never = cycleCode;
@@ -991,6 +1021,12 @@ const AGES_BAG: ChaosBagByDifficulty = {
   [CampaignDifficulty.EXPERT]: { '0': 1, '-1': 2, '-2': 2, '-3': 2, '-4': 2, '-5': 1, '-6': 1, '-8': 1, skull: 3, cultist: 1, tablet: 1, auto_fail: 1, elder_sign: 1 },
 };
 
+const CIRCUS_EX_MORTIS_BAG: ChaosBagByDifficulty = {
+  [CampaignDifficulty.EASY]: { '+1': 2, '0': 3, '-1': 3, '-2': 2, skull: 2, elder_thing: 1, auto_fail: 1, elder_sign: 1 },
+  [CampaignDifficulty.STANDARD]: { '+1': 1, '0': 2, '-1': 3, '-2': 2, '-3': 1, '-4': 1, skull: 2, elder_thing: 1, auto_fail: 1, elder_sign: 1 },
+  [CampaignDifficulty.HARD]: { '0': 2, '-1': 3, '-2': 2, '-3': 1, '-4': 1, '-5': 1, skull: 2, elder_thing: 1, auto_fail: 1, elder_sign: 1 },
+  [CampaignDifficulty.EXPERT]: { '0': 1, '-1': 3, '-2': 2, '-3': 1, '-4': 1, '-5': 1, '-7': 1, skull: 2, elder_thing: 1, auto_fail: 1, elder_sign: 1 },
+}
 
 function basicScenarioRewards(encounterCode: string) {
   switch (encounterCode) {
@@ -1097,6 +1133,8 @@ export function getChaosBag(
       return OZ_BAG[difficulty];
     case AGES_UNWOUND:
       return AGES_BAG[difficulty];
+    case CIRCUS_EX_MORTIS:
+      return CIRCUS_EX_MORTIS_BAG[difficulty];
     default: {
       /* eslint-disable @typescript-eslint/no-unused-vars */
       const _exhaustiveCheck: never = cycleCode;
