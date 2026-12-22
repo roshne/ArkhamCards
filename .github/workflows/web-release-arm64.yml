@@ -1,0 +1,119 @@
+name: web-release-arm64
+
+# Manual, opt-in linux/arm64 build of the web build's two images from an EXISTING release tag, for
+# an Arm host (the Oracle Ampere A1 VM). Actions > web-release-arm64 > Run workflow, with the tag
+# to build (for example the version now deployed).
+#
+# It pushes ONLY ghcr.io/roshne/arkhamcards-api:<version>-arm64 and
+# ghcr.io/roshne/arkhamcards-web:<version>-arm64. It never pushes a plain version tag or `:latest`,
+# so the host that follows `:latest` (web/deploy's timer, every 5 minutes) sees no new digest and
+# recreates nothing. web-release.yml (amd64, on a tag push) is unchanged and is the only thing that
+# moves `latest`.
+#
+# Why this file is on master: GitHub offers workflow_dispatch only for a workflow that exists on
+# the default branch, and web-release.yml lives on web-poc. The tags and Dockerfiles it builds are
+# on web-poc: this workflow checks the tag out itself and refuses a tag that is not on web-poc.
+# It has no push or schedule trigger, so merging it publishes nothing.
+#
+# Runner: ubuntu-24.04-arm, GitHub's native arm64 hosted runner (free for a public repo like this
+# one), so there is no QEMU emulation. Never a self-hosted runner on this public repo.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "existing vX.Y.Z tag on web-poc to build for linux/arm64 and publish as <version>-arm64"
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+# One build at a time; queued, never cancelled.
+concurrency:
+  group: web-release-arm64
+  cancel-in-progress: false
+
+jobs:
+  images:
+    # Guarded so another fork dispatching it skips cleanly instead of failing a publish it has no
+    # rights for.
+    if: github.repository == 'roshne/ArkhamCards'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # refs/tags/ explicitly: a bare dispatched name would check out a BRANCH of that name
+          # first, if one exists. The validate step also checks HEAD is the tag's own commit.
+          ref: ${{ format('refs/tags/{0}', github.event.inputs.tag) }}
+          # Every tag and branch, so the validate step can see web-poc.
+          fetch-depth: 0
+
+      - name: Validate the tag and derive the version
+        id: meta
+        shell: bash
+        # The dispatch input reaches the shell only as the value of $TAG (env:), never spliced
+        # into the script text.
+        env:
+          TAG: ${{ github.event.inputs.tag }}
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$TAG' isn't a vX.Y.Z tag -- refusing to publish it." >&2
+            exit 1
+          fi
+          if [[ "$(git rev-parse HEAD)" != "$(git rev-parse "refs/tags/$TAG^{commit}")" ]]; then
+            echo "::error::the checked-out commit is not $TAG's -- refusing to publish it." >&2
+            exit 1
+          fi
+          # Same rule as web-release.yml: only a tag on web-poc is a release of the web build.
+          git fetch --no-tags origin +refs/heads/web-poc:refs/remotes/origin/web-poc
+          if ! git merge-base --is-ancestor "refs/tags/$TAG^{commit}" origin/web-poc; then
+            echo "::error::$TAG's commit is not on web-poc -- refusing to publish it." >&2
+            exit 1
+          fi
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # provenance: false keeps each tag a plain single-platform manifest (no attestation entry).
+      - name: Build and push the api image (arm64 tag only)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: web/api
+          platforms: linux/arm64
+          push: true
+          provenance: false
+          labels: |
+            org.opencontainers.image.source=https://github.com/roshne/ArkhamCards
+            org.opencontainers.image.version=${{ steps.meta.outputs.version }}
+          tags: ghcr.io/roshne/arkhamcards-api:${{ steps.meta.outputs.version }}-arm64
+
+      - name: Build and push the web image (arm64 tag only)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/arm64
+          push: true
+          provenance: false
+          labels: |
+            org.opencontainers.image.source=https://github.com/roshne/ArkhamCards
+            org.opencontainers.image.version=${{ steps.meta.outputs.version }}
+          tags: ghcr.io/roshne/arkhamcards-web:${{ steps.meta.outputs.version }}-arm64
+
+      - name: Confirm both pushed images are linux/arm64
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          for image in arkhamcards-api arkhamcards-web; do
+            ref="ghcr.io/roshne/${image}:${VERSION}-arm64"
+            docker buildx imagetools inspect "$ref"
+            docker buildx imagetools inspect "$ref" | grep -Eq 'Platform: +linux/arm64'
+          done
