@@ -27,4 +27,4 @@ In a checkout of this branch on the VM: `cd web/deploy/oci`, create `.env`, then
 `--profile tunnel` only at cutover.
 
 ## Rollback
-`docker compose --profile tunnel down` here, `docker compose start` on Azure, copy back the `state` volume if anything was written since.
+`docker compose --profile tunnel down` here, `docker compose start` on Azure, re-enable `arkhamcards-deploy.timer` if it was stopped, copy back the `state` volume if anything was written since.
