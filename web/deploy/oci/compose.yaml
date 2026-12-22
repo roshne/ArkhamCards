@@ -1,0 +1,92 @@
+# Arkham Cards web POC on the Oracle VM (oci-a1, arm64), behind Cloudflare Access at the same
+# hostname as on Azure. NOT LIVE until cutover: see web/deploy/oci/README.md. Derived from
+# web/compose.azure.yaml: same service names, container names and `state` volume; the images are the
+# -arm64 tags, the memory limits are sized to the measured idle use, and the sidecar is opt-in.
+# The tunnel ingress is http://web:80, as on Azure.
+#
+# Run from web/deploy/oci in a checkout of this repo on the VM:
+#   docker compose up -d                     # api and web only: a dry run
+#   docker compose --profile tunnel up -d    # plus the sidecar: this goes live
+# `.env` (beside this file, not in git) holds ACCESS_TEAM_DOMAIN, ACCESS_AUD, CLOUDFLARE_TUNNEL_TOKEN.
+name: arkhamcards
+
+services:
+  api:
+    # Per-user saved state: verifies each request's Access JWT, keeps data in the `state` volume.
+    image: ghcr.io/roshne/arkhamcards-api:${IMAGE_TAG_ARM64:-0.2.0-arm64}
+    container_name: arkhamcards-api
+    restart: unless-stopped
+    # About 13 MiB in use when idle on oci-a1 (2026-12-22 test).
+    mem_limit: 128m
+    memswap_limit: 128m
+    environment:
+      - ACCESS_TEAM_DOMAIN=${ACCESS_TEAM_DOMAIN:?ACCESS_TEAM_DOMAIN is unset -- set it in .env}
+      - ACCESS_AUD=${ACCESS_AUD:?ACCESS_AUD is unset -- set it in .env}
+      - DATA_DIR=/data
+    volumes:
+      - state:/data
+    # Root (the new volume is root-owned) but with every capability dropped and a read-only root.
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/healthz"]
+      interval: 1m
+      timeout: 5s
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  web:
+    image: ghcr.io/roshne/arkhamcards-web:${IMAGE_TAG_ARM64:-0.2.0-arm64}
+    container_name: arkhamcards-web
+    restart: unless-stopped
+    # About 3 MiB in use when idle.
+    mem_limit: 64m
+    memswap_limit: 64m
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
+      interval: 1m
+      timeout: 5s
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  cloudflared:
+    # Pinned, never :latest; bump the tag here and redeploy by hand.
+    image: cloudflare/cloudflared:2026.10.3
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN:-}
+    restart: unless-stopped
+    mem_limit: 64m
+    memswap_limit: 64m
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      web:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    profiles:
+      - tunnel # opt-in: a plain `up` never starts a second connector on the live tunnel
+
+volumes:
+  # Everyone's saved decks, campaigns and settings: back this up before removing the stack.
+  state:
