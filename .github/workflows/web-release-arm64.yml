@@ -115,5 +115,7 @@ jobs:
           for image in arkhamcards-api arkhamcards-web; do
             ref="ghcr.io/roshne/${image}:${VERSION}-arm64"
             docker buildx imagetools inspect "$ref"
-            docker buildx imagetools inspect "$ref" | grep -Eq 'Platform: +linux/arm64'
+            # A single-platform image reports its own config (no per-platform list), so read the architecture.
+          arch="$(docker buildx imagetools inspect "$ref" --format '{{.Image.Architecture}}')"
+          if [[ "$arch" != "arm64" ]]; then echo "::error::$ref is '$arch', not arm64" >&2; exit 1; fi
           done
