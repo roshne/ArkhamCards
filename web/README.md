@@ -16,8 +16,8 @@ It runs on an Azure VM as the stack in `web/compose.azure.yaml`:
 
 Push `web-poc`, then a `vX.Y.Z` tag on it (a tag whose commit isn't on `origin/web-poc` yet is
 refused). `.github/workflows/web-release.yml` then builds both images on GitHub's hosted runners
-and publishes them as `ghcr.io/roshne/arkhamcards-web` and `ghcr.io/roshne/arkhamcards-api`,
-tagged `X.Y.Z`. If it is the newest plain `vX.Y.Z` tag on `web-poc`, both images' `latest` then
+(amd64 on `ubuntu-latest`, arm64 natively on `ubuntu-24.04-arm`) and publishes them as multi-arch images, `ghcr.io/roshne/arkhamcards-web` and `ghcr.io/roshne/arkhamcards-api`,
+tagged `X.Y.Z` (plus per-arch `X.Y.Z-amd64` and `X.Y.Z-arm64`). If it is the newest plain `vX.Y.Z` tag on `web-poc`, both images' `latest` then
 moves to it, after both builds succeed. On the host, `arkhamcards-deploy.timer` checks every 5
 minutes and recreates `api`, then `web`, when `latest` points at a new image
 (`web/deploy/deploy-pull.sh`, from rackbops-web-deploy-template). To rebuild a tag, re-run its
