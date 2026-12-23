@@ -6,9 +6,15 @@ name: web-release
 # on web-poc is the whole deploy. Adapted from Rackbops/rackbops-web-deploy-template's
 # servers/node-app/ci/release.yml.example.
 #
-# linux/amd64 only, authenticated with the built-in GITHUB_TOKEN (packages: write). ubuntu-latest:
-# this repo is public, so never a self-hosted runner here. No workflow_dispatch: GitHub only offers
-# it for workflows on the default branch, which this one isn't; re-run a tag's run to rebuild it.
+# Multi-arch (linux/amd64 + linux/arm64) under :<version> and :latest, built NATIVELY: the amd64
+# half on ubuntu-latest and the arm64 half on ubuntu-24.04-arm (GitHub's arm64 hosted runner, free
+# for a public repo), so there is no QEMU emulation of the yarn install and the Expo web export.
+# Each half pushes a per-arch tag (:<version>-amd64, :<version>-arm64); the last job merges the two
+# into the multi-arch :<version> and then moves :latest. Authenticated with the built-in GITHUB_TOKEN
+# (packages: write). This repo is public, so never a self-hosted runner here.
+# No workflow_dispatch: GitHub only offers it for workflows on the default branch, which this one
+# isn't; re-run a tag's run to rebuild it (master's web-release-arm64.yml is the manual arm64-only
+# run, kept until a multi-arch tag is proven on the Arm host).
 on:
   push:
     tags: ["v*"]
@@ -26,12 +32,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  images:
+  meta:
     # Guarded so another fork tagging a v* skips cleanly instead of failing a publish it has no
     # rights for.
     if: github.repository == 'roshne/ArkhamCards'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      latest: ${{ steps.meta.outputs.latest }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -70,6 +79,21 @@ jobs:
             echo "::notice::$TAG is not the newest tag ($newest); :latest is left alone"
           fi
 
+  build:
+    needs: meta
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
       - uses: docker/setup-buildx-action@v3
 
       - name: Log in to GHCR
@@ -79,38 +103,62 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Both builds push only the version tag; :latest moves in the last step, once both exist, so
-      # a failed build never leaves the host pulling one new image beside one old one.
+      # Both builds push only a per-arch version tag; the multi-arch :<version> and :latest are
+      # made by the `publish` job once both architectures exist.
       - name: Build and push the api image
         uses: docker/build-push-action@v6
         with:
           context: web/api
-          platforms: linux/amd64
+          platforms: linux/${{ matrix.arch }}
           push: true
+          provenance: false
           labels: |
             org.opencontainers.image.source=https://github.com/roshne/ArkhamCards
-            org.opencontainers.image.version=${{ steps.meta.outputs.version }}
-          tags: ghcr.io/roshne/arkhamcards-api:${{ steps.meta.outputs.version }}
+            org.opencontainers.image.version=${{ needs.meta.outputs.version }}
+          tags: ghcr.io/roshne/arkhamcards-api:${{ needs.meta.outputs.version }}-${{ matrix.arch }}
 
       - name: Build and push the web image
         uses: docker/build-push-action@v6
         with:
           context: .
-          platforms: linux/amd64
+          platforms: linux/${{ matrix.arch }}
           push: true
+          provenance: false
           labels: |
             org.opencontainers.image.source=https://github.com/roshne/ArkhamCards
-            org.opencontainers.image.version=${{ steps.meta.outputs.version }}
-          tags: ghcr.io/roshne/arkhamcards-web:${{ steps.meta.outputs.version }}
+            org.opencontainers.image.version=${{ needs.meta.outputs.version }}
+          tags: ghcr.io/roshne/arkhamcards-web:${{ needs.meta.outputs.version }}-${{ matrix.arch }}
 
-      # api before web, the same order the host's timer swaps them in.
-      - name: Point :latest at this version
-        if: steps.meta.outputs.latest == 'true'
+  publish:
+    needs: [meta, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # api before web, the same order the host's timer swaps them in. The multi-arch :<version> is
+      # made from the two per-arch tags; :latest moves last, once both images exist.
+      - name: Merge the per-arch images into :<version>, then point :latest at it
         shell: bash
         env:
-          VERSION: ${{ steps.meta.outputs.version }}
+          VERSION: ${{ needs.meta.outputs.version }}
+          LATEST: ${{ needs.meta.outputs.latest }}
         run: |
           for image in arkhamcards-api arkhamcards-web; do
-            docker buildx imagetools create -t "ghcr.io/roshne/$image:latest" \
-              "ghcr.io/roshne/$image:$VERSION"
+            repo="ghcr.io/roshne/$image"
+            docker buildx imagetools create -t "$repo:$VERSION" "$repo:$VERSION-amd64" "$repo:$VERSION-arm64"
+            platforms="$(docker buildx imagetools inspect "$repo:$VERSION" --raw | jq -r '[.manifests[].platform | "\(.os)/\(.architecture)"] | sort | join(",")')"
+            [[ "$platforms" == "linux/amd64,linux/arm64" ]] || { echo "::error::$repo:$VERSION lists '$platforms'" >&2; exit 1; }
           done
+          if [[ "$LATEST" == true ]]; then
+            for image in arkhamcards-api arkhamcards-web; do
+              docker buildx imagetools create -t "ghcr.io/roshne/$image:latest" "ghcr.io/roshne/$image:$VERSION"
+            done
+          fi
